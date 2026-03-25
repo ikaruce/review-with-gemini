@@ -1,0 +1,66 @@
+name: Setup Gemini CLI
+description: Install Gemini CLI and resolve API key from Vault (OIDC) or GitHub Secrets
+
+inputs:
+  gemini-api-key:
+    description: Pre-resolved Gemini API key (from secret or workflow_dispatch input)
+    required: false
+    default: ""
+  vault-url:
+    description: HashiCorp Vault server URL (leave empty to skip Vault)
+    required: false
+    default: ""
+  vault-role:
+    description: Vault JWT auth role name
+    required: false
+    default: ""
+  vault-secret-path:
+    description: KV v2 secret path (e.g. secret/data/ci/gemini)
+    required: false
+    default: ""
+  vault-secret-key:
+    description: Key within the KV secret that holds the API key
+    required: false
+    default: api_key
+  gemini-version:
+    description: npm version tag for @google/gemini-cli
+    required: false
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Install Gemini CLI
+      shell: bash
+      run: npm install -g "@google/gemini-cli@${{ inputs.gemini-version }}"
+
+    - name: Fetch API key from Vault (OIDC)
+      if: inputs.vault-url != ''
+      id: vault
+      uses: hashicorp/vault-action@v3
+      with:
+        url: ${{ inputs.vault-url }}
+        role: ${{ inputs.vault-role }}
+        method: jwt
+        secrets: ${{ inputs.vault-secret-path }} ${{ inputs.vault-secret-key }} | VAULT_GEMINI_KEY
+
+    - name: Resolve and mask API key
+      shell: bash
+      run: |
+        # Priority: Vault (OIDC) > gemini-api-key input > error
+        if [ -n "${{ steps.vault.outputs.VAULT_GEMINI_KEY }}" ]; then
+          RESOLVED_KEY="${{ steps.vault.outputs.VAULT_GEMINI_KEY }}"
+        elif [ -n "${{ inputs.gemini-api-key }}" ]; then
+          RESOLVED_KEY="${{ inputs.gemini-api-key }}"
+        else
+          echo "::error::No Gemini API key available. Provide 'gemini-api-key' input or configure Vault secrets."
+          exit 1
+        fi
+
+        echo "::add-mask::$RESOLVED_KEY"
+        echo "GEMINI_API_KEY=$RESOLVED_KEY" >> "$GITHUB_ENV"

@@ -1,0 +1,38 @@
+diff --git a/src/auth.py b/src/auth.py
+index 1234567..abcdefg 100644
+--- a/src/auth.py
++++ b/src/auth.py
+@@ -1,10 +1,20 @@
++import sqlite3
++
+ def authenticate(username, password):
+-    # TODO: implement authentication
+-    return True
++    conn = sqlite3.connect("users.db")
++    cursor = conn.cursor()
++    # BUG: SQL injection vulnerability
++    query = f"SELECT * FROM users WHERE username='{username}' AND password='{password}'"
++    cursor.execute(query)
++    result = cursor.fetchone()
++    conn.close()
++    return result is not None
++
++def get_user_data(user_id):
++    conn = sqlite3.connect("users.db")
++    cursor = conn.cursor()
++    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
++    return cursor.fetchone()
+diff --git a/src/utils.py b/src/utils.py
+index 9876543..fedcba9 100644
+--- a/src/utils.py
++++ b/src/utils.py
+@@ -5,6 +5,12 @@ def format_name(first, last):
+     return f"{first} {last}"
+ 
++def calculate_discount(price, discount_percent):
++    # Missing input validation
++    return price * (1 - discount_percent / 100)
++
++def parse_config(config_str):
++    import json
++    return json.loads(config_str)

@@ -1,0 +1,77 @@
+name: Handle Reply to Gemini Review
+description: Detect a reply to an AI review comment and post a Gemini response
+
+inputs:
+  comment-id:
+    description: ID of the incoming comment (the reply)
+    required: true
+  comment-body:
+    description: Body text of the incoming comment
+    required: true
+  pr-number:
+    description: Pull request number
+    required: true
+  github-token:
+    description: GitHub token for gh CLI
+    required: true
+  model:
+    description: Gemini model to use
+    required: false
+    default: gemini-2.5-pro
+  bot-marker:
+    description: HTML marker that identifies bot-generated comments
+    required: false
+    default: "<!-- gemini-review -->"
+
+runs:
+  using: composite
+  steps:
+    - name: Find parent Gemini comment
+      id: find-parent
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        if python3 "${{ github.action_path }}/../_scripts/find_parent_comment.py" \
+            --pr-number  "${{ inputs.pr-number }}" \
+            --comment-id "${{ inputs.comment-id }}" \
+            --bot-marker "${{ inputs.bot-marker }}" \
+            --output-file /tmp/parent_review.txt; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "found=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save human reply to file
+      if: steps.find-parent.outputs.found == 'true'
+      shell: bash
+      env:
+        HUMAN_REPLY: ${{ inputs.comment-body }}
+      run: printf '%s' "$HUMAN_REPLY" > /tmp/human_reply.txt
+
+    - name: Build reply prompt
+      if: steps.find-parent.outputs.found == 'true'
+      shell: bash
+      run: |
+        python3 "${{ github.action_path }}/../_scripts/build_reply_prompt.py" \
+          --original-review-file /tmp/parent_review.txt \
+          --human-reply-file     /tmp/human_reply.txt \
+          --output-file          /tmp/gemini_reply_prompt.txt
+
+    - name: Run Gemini reply
+      if: steps.find-parent.outputs.found == 'true'
+      shell: bash
+      run: |
+        gemini --yolo -m "${{ inputs.model }}" \
+          -p "$(cat /tmp/gemini_reply_prompt.txt)" \
+          > /tmp/gemini_reply.txt
+
+    - name: Post reply comment
+      if: steps.find-parent.outputs.found == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        python3 "${{ github.action_path }}/../_scripts/post_comment.py" \
+          --pr-number   "${{ inputs.pr-number }}" \
+          --review-file /tmp/gemini_reply.txt

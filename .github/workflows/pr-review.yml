@@ -1,0 +1,55 @@
+name: PR Code Review (Gemini)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: "PR number to review"
+        required: true
+        type: string
+      gemini-api-key-override:
+        description: "One-time Gemini API key (leave blank to use stored secret)"
+        required: false
+        type: string
+      vault-url:
+        description: "Override Vault URL (leave blank to use VAULT_URL secret)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write   # Required for Vault OIDC authentication
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number || inputs.pr-number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mask dispatch API key immediately
+        if: inputs.gemini-api-key-override != ''
+        shell: bash
+        run: echo "::add-mask::${{ inputs.gemini-api-key-override }}"
+
+      - name: Setup Gemini CLI
+        uses: ./.github/actions/setup-gemini
+        with:
+          gemini-api-key:    ${{ inputs.gemini-api-key-override || secrets.GEMINI_API_KEY }}
+          vault-url:         ${{ inputs.vault-url || secrets.VAULT_URL }}
+          vault-role:        ${{ secrets.VAULT_ROLE }}
+          vault-secret-path: ${{ secrets.VAULT_SECRET_PATH }}
+          vault-secret-key:  ${{ secrets.VAULT_SECRET_KEY || 'api_key' }}
+
+      - name: Review PR
+        uses: ./.github/actions/review-pr
+        with:
+          pr-number:    ${{ github.event.pull_request.number || inputs.pr-number }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}

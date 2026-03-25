@@ -1,0 +1,84 @@
+name: Review PR with Gemini
+description: Fetch PR diff, invoke Gemini for code review, and post the result as a comment
+
+inputs:
+  pr-number:
+    description: Pull request number to review
+    required: true
+  github-token:
+    description: GitHub token for gh CLI (posting comments, fetching diff)
+    required: true
+  model:
+    description: Gemini model to use
+    required: false
+    default: gemini-2.5-pro
+  max-diff-bytes:
+    description: Maximum diff size in bytes before truncation
+    required: false
+    default: "80000"
+  review-instructions:
+    description: Additional review instructions appended to the base prompt
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch PR metadata
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        gh pr view "${{ inputs.pr-number }}" \
+          --json title,body,baseRefName,headRefName \
+          > /tmp/pr_meta.json
+        echo "PR metadata fetched."
+
+    - name: Fetch PR diff
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        gh pr diff "${{ inputs.pr-number }}" > /tmp/pr_diff.txt
+        echo "Diff size: $(wc -c < /tmp/pr_diff.txt) bytes"
+
+    - name: Build Gemini prompt
+      shell: bash
+      run: |
+        PR_TITLE=$(python3 -c "import json; d=json.load(open('/tmp/pr_meta.json')); print(d['title'])")
+        PR_BODY=$(python3 -c "import json; d=json.load(open('/tmp/pr_meta.json')); print(d.get('body') or '')")
+        BASE_REF=$(python3 -c "import json; d=json.load(open('/tmp/pr_meta.json')); print(d['baseRefName'])")
+        HEAD_REF=$(python3 -c "import json; d=json.load(open('/tmp/pr_meta.json')); print(d['headRefName'])")
+
+        python3 "${{ github.action_path }}/../_scripts/build_prompt.py" \
+          --pr-title   "$PR_TITLE" \
+          --pr-body    "$PR_BODY" \
+          --base-ref   "$BASE_REF" \
+          --head-ref   "$HEAD_REF" \
+          --diff-file  /tmp/pr_diff.txt \
+          --instructions "${{ inputs.review-instructions }}" \
+          --max-diff-bytes "${{ inputs.max-diff-bytes }}" \
+          --output-file /tmp/gemini_prompt.txt
+
+    - name: Run Gemini review
+      shell: bash
+      run: |
+        gemini --yolo -m "${{ inputs.model }}" \
+          -p "$(cat /tmp/gemini_prompt.txt)" \
+          > /tmp/gemini_review.txt 2>/tmp/gemini_stderr.txt \
+          || {
+            echo "::error::Gemini CLI exited with an error."
+            cat /tmp/gemini_stderr.txt >&2
+            printf '❌ **Gemini review failed.** Check the [Actions log](%s/%s/actions/runs/%s) for details.\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+              > /tmp/gemini_review.txt
+          }
+
+    - name: Post review comment
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        python3 "${{ github.action_path }}/../_scripts/post_comment.py" \
+          --pr-number   "${{ inputs.pr-number }}" \
+          --review-file /tmp/gemini_review.txt

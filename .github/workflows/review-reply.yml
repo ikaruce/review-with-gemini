@@ -1,0 +1,44 @@
+name: Reply to Gemini Review (Gemini)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write   # Required for Vault OIDC authentication
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    # Guard conditions — all three must pass to prevent bot-on-bot loops:
+    # 1. Comment is on a PR (not a plain issue)
+    # 2. Comment author is not a bot
+    # 3. Comment body does not already contain the gemini-review marker
+    if: |
+      github.event.issue.pull_request != null &&
+      github.event.comment.user.type != 'Bot' &&
+      !contains(github.event.comment.body, '<!-- gemini-review -->')
+
+    steps:
+      - name: Checkout (default branch — action files only)
+        uses: actions/checkout@v4
+
+      - name: Setup Gemini CLI
+        uses: ./.github/actions/setup-gemini
+        with:
+          gemini-api-key:    ${{ secrets.GEMINI_API_KEY }}
+          vault-url:         ${{ secrets.VAULT_URL }}
+          vault-role:        ${{ secrets.VAULT_ROLE }}
+          vault-secret-path: ${{ secrets.VAULT_SECRET_PATH }}
+          vault-secret-key:  ${{ secrets.VAULT_SECRET_KEY || 'api_key' }}
+
+      - name: Handle Reply
+        uses: ./.github/actions/handle-reply
+        with:
+          comment-id:   ${{ github.event.comment.id }}
+          comment-body: ${{ github.event.comment.body }}
+          pr-number:    ${{ github.event.issue.number }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}

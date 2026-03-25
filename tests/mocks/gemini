@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Mock Gemini CLI for unit/integration testing.
+# Accepts the same flags as the real CLI but always outputs a fixed review.
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -p|--prompt) shift 2 ;;
+    -m|--model)  shift 2 ;;
+    --yolo)      shift   ;;
+    *)           shift   ;;
+  esac
+done
+
+cat <<'MOCK_REVIEW'
+## Summary
+This is a mock code review generated for testing purposes. The code contains a critical security vulnerability and a few minor issues.
+
+### CRITICAL
+- `src/auth.py:9` — SQL query is constructed with string interpolation, allowing SQL injection. Use parameterized queries instead.
+
+### HIGH
+- `src/auth.py:1` — Passwords appear to be stored and compared in plaintext. Use a proper password hashing library (e.g., bcrypt).
+
+### MEDIUM
+- `src/utils.py:8` — `calculate_discount` does not validate that `price` and `discount_percent` are positive numbers.
+
+### LOW
+No low severity issues found.
+
+### NOTE
+- `src/utils.py:13` — `parse_config` has no error handling for malformed JSON. Consider wrapping in try/except.
+
+---
+**Verdict:** ❌ Changes requested
+MOCK_REVIEW
